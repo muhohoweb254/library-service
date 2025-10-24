@@ -1,16 +1,16 @@
 package org.app.library.controllers
 
 import jakarta.validation.Valid
-import org.app.library.clients.UsersClient
+
 import org.app.library.dto.*
 import org.app.library.models.Book
 import org.app.library.models.BookIssue
 import org.app.library.services.BookService
+import org.app.library.services.StudentsGrpcClient
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.PageRequest
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
-import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.web.bind.MethodArgumentNotValidException
 import org.springframework.web.bind.annotation.*
 import java.time.LocalDate
@@ -21,29 +21,36 @@ import org.slf4j.LoggerFactory
 
 
 @RestController
-@RequestMapping("api/library/books")
-@CrossOrigin(origins = [
-    "http://localhost:4200",
-    "https://muhohodev.com"])
-@PreAuthorize("hasAnyAuthority('library_role')")
+@RequestMapping("api/library")
+
 class BooksController(
     private val bookService: BookService,
-    private val usersClient: UsersClient
+    private val studentsGrpcClient: StudentsGrpcClient,
 ) {
     private val logger = LoggerFactory.getLogger(BooksController::class.java)
 
-    @PreAuthorize("hasRole('ROLE_ADMIN')")
     @GetMapping("admin")
     fun getAdminData(): ResponseEntity<Map<String, String>> {
         return successResponse("Admin success")
     }
 
-    @GetMapping("")
+    @GetMapping("books")
     fun books(
         @RequestParam(defaultValue = "0") page: Int,
         @RequestParam(defaultValue = "10") size: Int
     ): Page<Book> {
         return bookService.getBooks(page, size)
+    }
+
+    @GetMapping("students")
+    fun getAllStudents(): ResponseEntity<List<UserDto>> {
+        val students = studentsGrpcClient.getAllStudents().map {
+            UserDto(it.id,
+                it.name,
+                it.admNo)
+        }
+
+        return ResponseEntity.ok(students)
     }
 
     @GetMapping("borrowed")
@@ -70,24 +77,25 @@ class BooksController(
         }
     }
 
-    @GetMapping("students")
-    fun getStudents(): MutableList<UserDto> {
-        return bookService.getStudents()
+
+
+
+    private fun existsByIsbnAndBorrowed(bookIsbn:String):Boolean{
+        return bookService.existsByIsbnAndBorrowed(bookIsbn)
     }
 
-    @GetMapping("students/{admNo}")
-    fun getUserByAdmNo(
-        @PathVariable admNo:String
-    ):UserDto {
-        return bookService.getUserByAdmNo(admNo)
+    private fun existsByIsbnAndBorrowedNot(bookIsbn:String):Boolean{
+        return bookService.existsByIsbnAndBorrowedNot(bookIsbn)
     }
 
-    private fun bookExists(bookIsbn:String):Boolean{
-        return bookService.bookExistsByIsbn(bookIsbn)
+    private fun studentExists(admNo:String): Boolean{
+        logger.info("============== Will check the Admno : $admNo from the students service =======================")
+        return studentsGrpcClient.studentExists(admNo)
     }
 
-    private fun studentExists(admNo:String):StudentExistsResponse{
-        logger.info("Controller Checking for student $admNo")
+    @GetMapping("student/{admNo}/exists")
+    fun TestStudentExists(@PathVariable admNo: String): StudentExistsResponse {  // ← Add @PathVariable
+        logger.info("Testing student exists for: $admNo")
         return bookService.studentExists(admNo)
     }
 
@@ -99,25 +107,23 @@ class BooksController(
     @PostMapping("return")
     fun returnBook(@RequestBody bookReturnDto: BookReturnDto): ResponseEntity<Map<String, String>> {
 
-        // Validate if the book exists
-        val bookExists: Boolean = bookExists(bookReturnDto.bookIsbn)
+        // Validate if the book exists and is borrowwed
+        val bookExists: Boolean = existsByIsbnAndBorrowed(bookReturnDto.bookIsbn)
 
         // Validate if the student exists
-        val studentExistsResponse = studentExists(bookReturnDto.admNo)
-        val studentExists: Boolean = studentExistsResponse.exists
+        val studentExists = studentExists(bookReturnDto.admNo)
 
         return if (bookExists && studentExists) {
             val book = bookService.getBookByIsbn(bookReturnDto.bookIsbn)
-            val student = bookService.getStudentByAdmNo(bookReturnDto.admNo)
+            val student = studentsGrpcClient.getStudentByAdmNo(bookReturnDto.admNo)
 
             // Check if the book was issued the student
             if (bookService.bookIsAllocatedTheStudent(book.id.toString(), student.id.toString())) {
 
-
                 //return the book
                 bookService.returnBook(student,book)
 
-                return successResponse("Success ! Student with Adm no ${bookReturnDto.admNo} was allocated the book ${bookReturnDto.bookIsbn}")
+                return successResponse("Success ! Student ${student.name} has returned the book ${book.title}")
             }else{
                 ResponseEntity.status(HttpStatus.BAD_REQUEST)
                     .body(mapOf("status" to "error", "message" to "Sorry! No relationship found for ${bookReturnDto.bookIsbn} and student =${bookReturnDto.admNo}"))
@@ -132,19 +138,30 @@ class BooksController(
 
     @PostMapping("issue")
     fun issueBook(@RequestBody @Valid bookIssueDto: BookIssueDto): ResponseEntity<Map<String, String>> {
-        val bookExists = bookExists(bookIssueDto.bookIsbn)
-        val studentExistsResponse = studentExists(bookIssueDto.admNo)
-        val studentExists = studentExistsResponse.exists
+
+        // Ask the currecnt Service
+        val bookExists = existsByIsbnAndBorrowedNot(bookIssueDto.bookIsbn)
+
+        // Ask the students Service if the student exists
+        val studentExists = studentsGrpcClient.studentExists(bookIssueDto.admNo)
 
         // Validation checks
-        val errorResponse = validateBookAndStudent(bookExists, studentExists, bookIssueDto.bookIsbn, bookIssueDto.admNo)
+        val errorResponse = validateBookAndStudent(
+            bookExists, studentExists, bookIssueDto.bookIsbn, bookIssueDto.admNo)
         if (errorResponse != null) {
             return errorResponse
         }
 
         // Retrieve book and student details
         val book = bookService.getBookByIsbn(bookIssueDto.bookIsbn)
-        val student = bookService.getStudentByAdmNo(bookIssueDto.admNo)
+
+        logger.info("************** Book title is ${book.title}  **************************")
+        val student = studentsGrpcClient.getStudentByAdmNo(bookIssueDto.admNo)
+
+        logger.info("************** Student name is ${student.name}  **************************")
+
+        logger.info("Student name is ${student.name}")
+//        val student = bookService.getStudentByAdmNo(bookIssueDto.admNo)
 
         // Check if the book is available
         if (bookService.bookIsAvailable(book.id.toString())) {
@@ -157,7 +174,7 @@ class BooksController(
             return errorResponse("Student with ID ${bookIssueDto.admNo} has already been allocated the book ${bookIssueDto.bookIsbn}")
         }
 
-        // Parse expected return date and issue the book
+        // Parse expected return date and issued the book
         val expectedReturnDate = parseExpectedDate(bookIssueDto.expectedDate)
             ?: return errorResponse("Invalid date format for expected return date")
 
@@ -170,6 +187,16 @@ class BooksController(
             returnDate = null
         )
         bookService.issueBook(bookIssue)
+
+//       // Calling the Notification Micro servvice using Feign
+//        var notificationRequest =  NotificationRequest(
+//            recipient = "muhohoweb@icloud.com",
+//            subject = "Booke ${book.isbn} Issued",
+//            message = "This is an email from the Library Microservice after book ${book.isbn} was issued"
+//        )
+//        notificationClient.sendNotification(notificationRequest)
+
+        logger.info("Call the notification service")
 
         // Return success message
         return successResponse("Book Issued successfully")
@@ -219,7 +246,4 @@ class BooksController(
     fun issues():List<Any> {
         return bookService.getBooksAndStudents()
     }
-
-
-
 }

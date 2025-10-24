@@ -9,7 +9,7 @@ import org.slf4j.LoggerFactory
 import java.util.*
 
 @Service
-class BookTransactionService(
+open class BookTransactionService(
     private val bookRepository: BookRepository,
     private val bookIssueRepository: BookIssueRepository
 ) {
@@ -17,7 +17,7 @@ class BookTransactionService(
     private val logger: Logger = LoggerFactory.getLogger(BookTransactionService::class.java)
 
     @Transactional
-    fun markBookAsBorrowed(bookId: String): Boolean {
+    open fun markBookAsBorrowed(bookId: String): Boolean {
         return try {
             val updatedRows = bookRepository.markBookAsBorrowed(bookId)
             logger.debug("Updated rows : {}",updatedRows)
@@ -30,12 +30,12 @@ class BookTransactionService(
     }
 
     @Transactional
-    fun markBookAsReturned(studentUuid: String, bookId: String, returnDate: Date){
+    open fun markBookAsReturned(studentUuid: String, bookId: String, returnDate: Date){
         bookIssueRepository.markBookAsReturned(studentUuid, bookId, returnDate)
     }
 
     @Transactional
-    fun markBookAsNotBorrowed(bookId: String){
+    open fun markBookAsNotBorrowed(bookId: String){
         bookIssueRepository.markBookAsNotBorrowed(bookId)
     }
 }

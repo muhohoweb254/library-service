@@ -1,7 +1,7 @@
 package org.app.library.services
 
 
-import org.app.library.clients.UsersClient
+import org.app.grpc.StudentResponse
 import org.app.library.dto.*
 import org.app.library.models.Book
 import org.app.library.models.BookIssue
@@ -20,8 +20,8 @@ import org.springframework.data.domain.Pageable
 class BookService(
     private val bookRepository: BookRepository,
     private val bookIssueRepository: BookIssueRepository,
-    private val usersClient: UsersClient,
-    private val bookTransactionService: BookTransactionService
+    private val bookTransactionService: BookTransactionService,
+    private val studentsGrpcClient: StudentsGrpcClient
 ) {
 
 
@@ -30,12 +30,13 @@ class BookService(
         try {
 //            val objectMapper = jacksonObjectMapper()
         } catch (e: Exception) {
-
             println(" Error => ${e.message}")
             println("******************************************")
             println("Error deserializing message: $userJson Error => ${e.message}")
         }
     }
+
+
 
     fun saveBook(bookDto: BookDto) {
         val book = Book(
@@ -54,18 +55,6 @@ class BookService(
         return bookRepository.findAvailableBooks(pageable)
     }
 
-    fun getStudents(): MutableList<UserDto> {
-        try {
-            return usersClient.getAllUsers()
-        } catch (e: ConnectException) {
-            println("Caught Exception: ${e.message}")
-            return mutableListOf()
-        }
-    }
-
-    fun getUserByAdmNo(admNo: String): UserDto {
-        return usersClient.getUserByAdmNo(admNo)
-    }
 
     fun issueBook(bookIssue: BookIssue) {
         bookIssueRepository.save(bookIssue)
@@ -74,9 +63,22 @@ class BookService(
     }
 
     fun studentExists(admNo: String): StudentExistsResponse {
-        logger.info("Service Student Exists: {}", admNo)
-        return usersClient.studentExists(admNo) //Client
+        val exists = studentsGrpcClient.studentExists(admNo)  // Returns Boolean
+        return StudentExistsResponse(exists = exists)  // Wrap in DTO
     }
+
+    fun getStudentByAdmNo(admNo: String): StudentResponse {
+        return studentsGrpcClient.getStudentByAdmNo(admNo)
+    }
+
+//    fun studentExists(admNo: String): StudentExistsResponse {
+//        logger.info("Service Student Exists: {}", admNo)
+//        return usersClient.studentExists(admNo) //Client
+//    }
+
+//    fun getStudentByAdmNo(admNo: String): UserDto {
+//        return usersClient.getUserByAdmNo(admNo)
+//    }
 
     fun bookIsAllocatedTheStudent(
         bookId: String,
@@ -90,13 +92,17 @@ class BookService(
         return bookRepository.getBookByIsbn(bookIsbn)
     }
 
-    fun getStudentByAdmNo(admNo: String): UserDto {
-        return usersClient.getUserByAdmNo(admNo)
+
+
+    fun existsByIsbnAndBorrowed(isbn: String): Boolean {
+        return bookRepository.existsByIsbnAndBorrowedTrue(isbn)
     }
 
-    fun bookExistsByIsbn(isbn: String): Boolean {
-        return bookRepository.existsByIsbn(isbn)
+    fun existsByIsbnAndBorrowedNot(isbn: String): Boolean {
+        return bookRepository.existsByIsbnAndBorrowedFalse(isbn)
     }
+
+
 
     fun bookIsAvailable(bookId: String): Boolean {
         return bookIssueRepository.existsByBookIdAndReturnDateIsNull(bookId)
@@ -107,7 +113,7 @@ class BookService(
         return bookIssueRepository.findByBookIdAndReturnDateIsNull(string)
     }
 
-    fun returnBook(student: UserDto,book: Book) {
+    fun returnBook(student: StudentResponse, book: Book) {
         bookTransactionService.markBookAsReturned(
             student.id.toString(),
             book.id.toString(),
@@ -121,16 +127,26 @@ class BookService(
         val bookIssueDto = mutableListOf<BookIssuesDto>()
         bookIssueRepository.getBooksAndStudents().forEach { dto ->
             if (dto is Array<*>) {
+                println("============ $dto  ============")
                 val id = dto[0].toString().toLong()
                 val title = dto[1].toString()
                 val isbn = dto[2].toString()
                 val name = dto[3].toString()
-                val adm_no = dto[4].toString()
+                val admNo = dto[4].toString()
                 val expectedDate = dto[5]?.toString() // Handle null return date
                 val returnDate = dto[5]?.toString() // Handle null return date
                 val dateIssued = dto[6].toString()
                 val bookIssue = BookIssuesDto(
-                    id, title, isbn, name, adm_no, expectedDate,returnDate, dateIssued
+                    id,
+                    title,
+                    isbn,
+                    name,
+                    "Unknown",
+                    admNo,
+                    expectedDate,
+                    returnDate,
+                    dateIssued,
+                    false
                 )
                 bookIssueDto.add(bookIssue)
             }
@@ -142,37 +158,26 @@ class BookService(
 
 
     fun getBorrowedBooks(pageable: Pageable): Page<BookIssuesDto> {
-        // Fetch the paginated result from the repository
         val borrowedBooksPage = bookRepository.findBorrowedBooks(pageable)
 
-        // Map the result to a Page of BookIssuesDto
-        val bookIssuesDtoPage = borrowedBooksPage.map { it ->
-            if (it is Array<*>) {
-                val studentId = it[1].toString()
-                val bookTitle = it[2].toString()
-                val isbn = it[3].toString()
-                val returnDate = it[4]?.toString() ?: "N/A" // Handle null values
-                val expectedDate = it[5]?.toString() ?: "N/A" // Handle null values
-                val dateIssued = it[6].toString()
-                val student = usersClient.getUserById(studentId)
+        return borrowedBooksPage.map { borrowedBook ->
+            val student = studentsGrpcClient.getStudentById(
+                UUID.fromString(borrowedBook.getStudentId())
+            )
 
-                // Create and return BookIssuesDto
-                BookIssuesDto(
-                    id = it[0].toString().toLong(),
-                    title = bookTitle,
-                    isbn = isbn,
-                    name = student.name,
-                    admNno = student.admNo,
-                    expectedDate = expectedDate,
-                    returnDate = returnDate,
-                    dateIssued = dateIssued
-                )
-            } else {
-                throw IllegalStateException("Invalid data format")
-            }
+            BookIssuesDto(
+                id = borrowedBook.getIssueId(),
+                title = borrowedBook.getTitle(),
+                isbn = borrowedBook.getIsbn(),
+                name = student?.name ?: "Unknown",
+                studentName = student?.name ?: "Unknown",
+                admNno = student?.admNo ?: "Unknown",
+                expectedDate = borrowedBook.getExpectedDate()?.toString() ?: "",
+                returnDate = borrowedBook.getReturnDate()?.toString() ?: "",
+                dateIssued = borrowedBook.getDateIssued()?.toString() ?: "",
+                borrowed = borrowedBook.getBorrowed()
+            )
         }
-
-        return bookIssuesDtoPage
     }
 
     //    @Deprecated("This has been deprecated")

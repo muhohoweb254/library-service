@@ -8,21 +8,26 @@ import org.springframework.web.bind.annotation.RestController
 import java.net.InetAddress
 
 @RestController
-@RequestMapping("api/library/health")
-@CrossOrigin("http://localhost:3000")
+@RequestMapping("/api/library/health")
 class HealthController {
 
     @GetMapping("")
     fun health(): ResponseEntity<Map<String, String>> {
-        val hostname = InetAddress.getLocalHost().hostName
-        val ip = InetAddress.getLocalHost().hostAddress
+        val response = HashMap<String, String>()
 
-        val response = mapOf(
-            "status" to "healthy",
-            "hostname" to hostname,
-            "ip" to ip
-        )
+        // Get the host IP address and hostname
+        val inetAddress = InetAddress.getLocalHost()
+        val ipAddress = inetAddress.hostAddress
+        val hostname = inetAddress.hostName
+        val address = inetAddress.address
 
-        return ResponseEntity.ok(response)
+
+        response["status"] = "success"
+        response["hostIpAddress"] = ipAddress
+        response["hostName"] = hostname
+        response["ci/cd"] = "test CI/CD"
+        response["address"] = address.toString()
+
+        return ResponseEntity.status(200).body(response)
     }
 }

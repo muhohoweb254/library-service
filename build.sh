@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Define default version if VERSION file is missing or empty
-default_version="2.0.0"
+default_version="3.9.0"
 
 # Check if VERSION file exists and is not empty
 if [ ! -f VERSION ] || [ ! -s VERSION ]; then
@@ -58,19 +58,19 @@ export LIBRARY_IMAGE="muhohoweb/library-image:$new_version"
 echo "LIBRARY_IMAGE set to: $LIBRARY_IMAGE"
 
 ## Run your build commands
-#./gradlew clean &&
-#./gradlew build -x test &&
-#docker build --platform linux/amd64 -t muhohoweb/library-image:"$new_version" . &&
-#docker push muhohoweb/library-image:"$new_version" &&
+./gradlew clean &&
+./gradlew build -x test &&
+docker build --platform linux/amd64 -t muhohoweb/library-image:"$new_version" . &&
+docker push muhohoweb/library-image:"$new_version" &&
 
 # Git add, commit, and push
-git add VERSION &&
-git commit -m " Push new image version : $new_version" &&
-git push origin main &&
-
-# Create and push Git tag
-git tag "$new_version" &&
-git push origin "$new_version"
+#git add VERSION &&
+#git commit -m " Push new image version : $new_version" &&
+#git push origin main &&
+#
+## Create and push Git tag
+#git tag "$new_version" &&
+#git push origin "$new_version"
 
 # Output the final version
 echo "Version updated to: $new_version"

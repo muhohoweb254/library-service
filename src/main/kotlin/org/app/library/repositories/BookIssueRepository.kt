@@ -28,7 +28,11 @@ interface BookIssueRepository : JpaRepository<BookIssue, Long> {
         SET return_date = :returnDate 
         WHERE student_id = :studentUuid 
         AND book_id = :bookId
-        AND return_date IS NULL
+        AND return_date IS NULL;
+        
+        UPDATE library.books 
+        SET borrowed = false 
+        WHERE id = CAST(:bookId AS BIGINT)
         """, nativeQuery = true
     )
     fun markBookAsReturned(studentUuid: String, bookId: String, returnDate: Date): Int
